@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import AdminShell, { ErrorNote } from '@/ui/admin/AdminShell';
 
 type Visibility = 'answer_only' | 'preview' | 'download';
@@ -23,6 +23,8 @@ export default function KnowledgePage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [review, setReview] = useState<Review | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
     const response = await fetch('/api/admin/sources');
@@ -62,21 +64,31 @@ export default function KnowledgePage() {
   async function openReview(id:string) { const response=await fetch(`/api/admin/sources?id=${id}`); const data=await response.json(); if(response.ok)setReview(data);else setError(data.error); }
   async function approveAsset(assetId:string,approved:boolean){const response=await fetch('/api/admin/sources',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'asset_approval',assetId,approved})});const data=await response.json();if(!response.ok)setError(data.error);else if(review)await openReview(review.source.id)}
 
-  return <AdminShell title="Knowledge sources" description="Upload, inspect processing results, then publish. The current published generation stays live if processing fails.">
+  function chooseFile(selected: File | null) {
+    setFile(selected);
+    if (selected && !title.trim()) setTitle(selected.name.replace(/\.[^.]+$/, ''));
+  }
+
+  return <AdminShell title="Knowledge sources" description="Add documents the chatbot can search when answering visitor questions.">
     <ErrorNote message={error} />
     <section className="mb-6 rounded-xl border border-slate-200 bg-white p-5">
+      <div className="mb-5"><h2 className="font-semibold text-slate-900">Add knowledge</h2><p className="mt-1 text-sm text-slate-500">1. Choose a document or enter text · 2. Wait for processing · 3. Review and publish it.</p></div>
       <div className="mb-4 flex gap-2">
         {(['file', 'manual'] as const).map(value => <button key={value} onClick={() => setMode(value)} className={`rounded-lg px-3 py-2 text-sm ${mode === value ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'}`}>{value === 'file' ? 'Upload document' : 'Manual text'}</button>)}
       </div>
+      {mode === 'file' && <div role="button" tabIndex={0} onClick={() => fileInput.current?.click()} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') fileInput.current?.click(); }} onDragEnter={event => { event.preventDefault(); setDragging(true); }} onDragOver={event => event.preventDefault()} onDragLeave={() => setDragging(false)} onDrop={event => { event.preventDefault(); setDragging(false); chooseFile(event.dataTransfer.files[0] ?? null); }} className={`mb-4 cursor-pointer rounded-xl border-2 border-dashed p-8 text-center transition ${dragging ? 'border-blue-500 bg-blue-50' : file ? 'border-emerald-400 bg-emerald-50' : 'border-slate-300 bg-slate-50 hover:border-slate-400'}`}>
+        <input ref={fileInput} type="file" accept=".pdf,.docx,.txt,.md,text/plain,text/markdown,application/pdf" onChange={event => chooseFile(event.target.files?.[0] ?? null)} className="sr-only" />
+        <div className={`mx-auto flex h-11 w-11 items-center justify-center rounded-full text-xl ${file ? 'bg-emerald-100 text-emerald-700' : 'bg-white text-slate-500 shadow-sm'}`}>{file ? '✓' : '↑'}</div>
+        {file ? <><p className="mt-3 font-medium text-emerald-900">{file.name}</p><p className="mt-1 text-sm text-emerald-700">{(file.size / 1024 / 1024).toFixed(2)} MB · Ready to upload. Click to replace.</p></> : <><p className="mt-3 font-medium text-slate-800">Drop a document here, or click to browse</p><p className="mt-1 text-sm text-slate-500">PDF, DOCX, TXT, or Markdown · maximum 50 MB</p></>}
+      </div>}
       <div className="grid gap-3 md:grid-cols-2">
-        <input value={title} onChange={e => setTitle(e.target.value)} placeholder="Title (defaults to filename)" className="rounded-lg border border-slate-200 px-3 py-2 text-sm" />
-        <input value={category} onChange={e => setCategory(e.target.value)} placeholder="Category (optional)" className="rounded-lg border border-slate-200 px-3 py-2 text-sm" />
-        <select value={visibility} onChange={e => setVisibility(e.target.value as Visibility)} className="rounded-lg border border-slate-200 px-3 py-2 text-sm">
+        <label className="text-sm font-medium text-slate-700">Title <span className="font-normal text-slate-400">(optional for files)</span><input value={title} onChange={e => setTitle(e.target.value)} placeholder="Defaults to the filename" className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-normal" /></label>
+        <label className="text-sm font-medium text-slate-700">Category <span className="font-normal text-slate-400">(optional)</span><input value={category} onChange={e => setCategory(e.target.value)} placeholder="e.g. Product guide" className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-normal" /></label>
+        <label className="text-sm font-medium text-slate-700 md:col-span-2">Visitor access<select value={visibility} onChange={e => setVisibility(e.target.value as Visibility)} className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-normal">
           <option value="answer_only">Answer only — hide source identity and assets</option><option value="preview">Preview — citations and approved media</option><option value="download">Download — preview plus original file</option>
-        </select>
-        {mode === 'file' && <input type="file" accept=".pdf,.docx,.txt,.md,text/plain,text/markdown,application/pdf" onChange={e => setFile(e.target.files?.[0] ?? null)} className="rounded-lg border border-slate-200 px-3 py-2 text-sm" />}
+        </select><span className="mt-1 block text-xs font-normal text-slate-400">Preview is recommended: visitors see citations and only media you approve.</span></label>
       </div>
-      {mode === 'manual' && <textarea value={content} onChange={e => setContent(e.target.value)} rows={7} placeholder="Published source content" className="mt-3 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />}
+      {mode === 'manual' && <label className="mt-4 block text-sm font-medium text-slate-700">Knowledge text<textarea value={content} onChange={e => setContent(e.target.value)} rows={7} placeholder="Paste the information the chatbot should use…" className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm font-normal" /></label>}
       <button onClick={create} disabled={busy || (mode === 'file' ? !file : !title.trim() || !content.trim())} className="mt-4 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-40">{busy ? 'Queuing…' : 'Add to processing queue'}</button>
       <p className="mt-2 text-xs text-slate-400">Maximum 50 MB. Files are private and stored outside the public web directory.</p>
     </section>

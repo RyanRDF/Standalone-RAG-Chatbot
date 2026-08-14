@@ -3,7 +3,7 @@ import { z } from 'zod';
 import pool from '@/core/db';
 import { getEnvironmentProviderStatus } from '@/core/provider-registry';
 import { requirePermission } from '@/server/auth';
-import { encryptSecret } from '@/server/secrets';
+import { decryptSecret, encryptSecret } from '@/server/secrets';
 
 const ProviderSchema = z.object({
   name: z.string().trim().min(1).max(120),
@@ -42,7 +42,48 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const access = await requirePermission(request, 'providers');
   if (access.denied) return access.denied;
-  const parsed = ProviderSchema.safeParse(await request.json().catch(() => null));
+  const body = await request.json().catch(() => null);
+
+  if (body?.action === 'test_environment') {
+    const status = getEnvironmentProviderStatus();
+    const apiKey = process.env.OPENAI_API_KEY?.trim();
+    if (!status.available || !apiKey) {
+      return NextResponse.json(
+        { error: 'OPENAI_API_KEY is not available in this development server. Restart the server after changing .env.' },
+        { status: 400 }
+      );
+    }
+    const tested = await testProvider('https://api.openai.com/v1', apiKey, {}, status.answerModel);
+    return tested.ok
+      ? NextResponse.json({ tested: true, message: `Connected successfully to ${status.answerModel}.` })
+      : NextResponse.json({ error: `Environment connection test failed: ${tested.error}` }, { status: 400 });
+  }
+
+  if (body?.action === 'test_saved' && typeof body.id === 'string') {
+    const { rows } = await pool.query<{
+      id: string; base_url: string; encrypted_secret: string; encrypted_headers: string | null; model_id: string;
+    }>(
+      `SELECT pc.id, pc.base_url, pc.encrypted_secret, pc.encrypted_headers, mp.model_id
+         FROM provider_connections pc
+         JOIN model_profiles mp ON mp.provider_connection_id = pc.id AND mp.capability = 'answer'
+        WHERE pc.id = $1 LIMIT 1`,
+      [body.id]
+    );
+    const provider = rows[0];
+    if (!provider) return NextResponse.json({ error: 'Provider not found.' }, { status: 404 });
+    let headers: Record<string, string> = {};
+    if (provider.encrypted_headers) headers = JSON.parse(decryptSecret(provider.encrypted_headers));
+    const tested = await testProvider(provider.base_url, decryptSecret(provider.encrypted_secret), headers, provider.model_id);
+    await pool.query(
+      `UPDATE provider_connections SET last_tested_at = NOW(), last_test_succeeded = $2 WHERE id = $1`,
+      [provider.id, tested.ok]
+    );
+    return tested.ok
+      ? NextResponse.json({ tested: true, message: `Connected successfully to ${provider.model_id}.` })
+      : NextResponse.json({ error: `Connection test failed: ${tested.error}` }, { status: 400 });
+  }
+
+  const parsed = ProviderSchema.safeParse(body);
   if (!parsed.success) return NextResponse.json({ error: parsed.error.issues }, { status: 400 });
   const input = parsed.data;
   const baseUrl = input.kind === 'openai' ? input.baseUrl || 'https://api.openai.com/v1' : input.baseUrl;
