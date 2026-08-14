@@ -114,8 +114,53 @@ export async function PATCH(request: NextRequest) {
     await pool.query(`INSERT INTO audit_events(user_id,action,target_type,target_id,metadata) VALUES($1,'knowledge.asset_reviewed','knowledge_asset',$2,$3::jsonb)`, [access.session.user.id, body.assetId, JSON.stringify({ approved:body.approved })]);
     return NextResponse.json({ updated:true });
   }
+  if (typeof body?.id === 'string' && (body.action === 'retry' || body.action === 'reprocess')) {
+    const action = body.action as 'retry' | 'reprocess';
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await client.query<{ version_id: string }>(
+        `SELECT sv.id AS version_id
+           FROM knowledge_sources ks
+           JOIN source_versions sv ON sv.source_id = ks.id AND sv.version = ks.current_version
+          WHERE ks.id = $1
+            AND (($2 = 'retry' AND ks.status = 'failed')
+              OR ($2 = 'reprocess' AND ks.status = 'ready'))
+          FOR UPDATE OF ks, sv`,
+        [body.id, action]
+      );
+      if (!result.rows[0]) {
+        await client.query('ROLLBACK');
+        return NextResponse.json(
+          { error: action === 'retry' ? 'Only failed sources can be retried.' : 'Only ready sources can be reprocessed.' },
+          { status: 409 }
+        );
+      }
+      await client.query(
+        `UPDATE ingestion_jobs
+            SET status = 'queued', attempts = 0, progress = 0, error = NULL,
+                locked_at = NULL, locked_by = NULL, completed_at = NULL, updated_at = NOW()
+          WHERE source_version_id = $1`,
+        [result.rows[0].version_id]
+      );
+      await client.query(`UPDATE source_versions SET status = 'processing' WHERE id = $1`, [result.rows[0].version_id]);
+      await client.query(`UPDATE knowledge_sources SET status = 'processing', updated_at = NOW() WHERE id = $1`, [body.id]);
+      await client.query(
+        `INSERT INTO audit_events(user_id, action, target_type, target_id)
+         VALUES($1, $3, 'knowledge_source', $2)`,
+        [access.session.user.id, body.id, action === 'retry' ? 'knowledge.processing_retried' : 'knowledge.reprocessed']
+      );
+      await client.query('COMMIT');
+      return NextResponse.json({ queued: true });
+    } catch (error) {
+      await client.query('ROLLBACK');
+      return NextResponse.json({ error: error instanceof Error ? error.message : 'Could not retry processing.' }, { status: 500 });
+    } finally {
+      client.release();
+    }
+  }
   if (typeof body?.id !== 'string' || body.action !== 'publish') {
-    return NextResponse.json({ error: 'id and action=publish are required.' }, { status: 400 });
+    return NextResponse.json({ error: 'A valid source action is required.' }, { status: 400 });
   }
   try {
     const generationId = await publishSource(body.id, access.session.user.id);

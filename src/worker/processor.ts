@@ -39,8 +39,14 @@ export async function processNextJob(): Promise<boolean> {
         WHERE id = $1`,
       [job.id, terminal ? 'dead' : 'queued', message]
     );
-    await pool.query(`UPDATE source_versions SET status = 'failed' WHERE id = $1`, [job.source_version_id]);
-    await pool.query(`UPDATE knowledge_sources SET status = 'failed', updated_at = NOW() WHERE id = $1`, [job.source_id]);
+    await pool.query(
+      `UPDATE source_versions SET status = $2 WHERE id = $1`,
+      [job.source_version_id, terminal ? 'failed' : 'processing']
+    );
+    await pool.query(
+      `UPDATE knowledge_sources SET status = $2, updated_at = NOW() WHERE id = $1`,
+      [job.source_id, terminal ? 'failed' : 'processing']
+    );
     return true;
   }
 }
@@ -125,7 +131,7 @@ async function processJob(job: ClaimedJob): Promise<void> {
       try {
         description = await describeImage(
           `data:${image.mimeType};base64,${image.data.toString('base64')}`,
-          blocks[Math.min(index, blocks.length - 1)]?.text ?? job.source_title
+          contextForImage(blocks, image) || job.source_title
         );
       } catch (error) {
         console.warn(`[worker] image ${index + 1} description failed`, error);
@@ -163,7 +169,7 @@ async function processJob(job: ClaimedJob): Promise<void> {
     await client.query(`DELETE FROM knowledge_chunks WHERE source_version_id = $1`, [job.source_version_id]);
     await client.query(`DELETE FROM knowledge_assets WHERE source_version_id = $1 AND kind <> 'document'`, [job.source_version_id]);
 
-    const chunkIds: Array<{ id: string; pageStart: number | null }> = [];
+    const chunkIds: Array<{ id: string; pageStart: number | null; pageEnd: number | null; content: string }> = [];
     for (const [index, chunk] of prepared.entries()) {
       const inserted = await client.query<{ id: string }>(
         `INSERT INTO knowledge_chunks
@@ -172,7 +178,7 @@ async function processJob(job: ClaimedJob): Promise<void> {
          RETURNING id`,
         [job.source_id, job.source_version_id, chunk.ordinal, chunk.heading, chunk.content, chunk.pageStart, chunk.pageEnd, chunk.tokenCount, JSON.stringify({ boundingBoxes: chunk.boundingBoxes })]
       );
-      chunkIds.push({ id: inserted.rows[0].id, pageStart: chunk.pageStart });
+      chunkIds.push({ id: inserted.rows[0].id, pageStart: chunk.pageStart, pageEnd: chunk.pageEnd, content: chunk.content });
       await client.query(
         `INSERT INTO chunk_embeddings (chunk_id, profile_key, dimensions, embedding)
          VALUES ($1, $2, $3, $4::vector)`,
@@ -192,7 +198,7 @@ async function processJob(job: ClaimedJob): Promise<void> {
           image.storagePath,
           image.mimeType,
           `figure-${index + 1}.${image.mimeType.split('/')[1] || 'png'}`,
-          `${job.source_title} – figure ${index + 1}`,
+          `${job.source_title} - figure ${index + 1}`,
           image.description,
           image.page,
           image.hash,
@@ -200,7 +206,10 @@ async function processJob(job: ClaimedJob): Promise<void> {
           image.height,
         ]
       );
-      const chunk = nearestChunk(chunkIds, image.page) ?? chunkIds[0];
+      const describedChunk = image.description
+        ? chunkIds.find((chunk) => chunk.content.includes(image.description!.slice(0, 160)))
+        : null;
+      const chunk = describedChunk ?? nearestChunk(chunkIds, image.page) ?? chunkIds[0];
       if (chunk) await client.query(`INSERT INTO chunk_assets (chunk_id, asset_id) VALUES ($1, $2)`, [chunk.id, asset.rows[0].id]);
     }
 
@@ -238,7 +247,10 @@ async function processJob(job: ClaimedJob): Promise<void> {
   }
 }
 
-function nearestChunk(chunks: Array<{ id: string; pageStart: number | null }>, page: number | null) {
+function nearestChunk(
+  chunks: Array<{ id: string; pageStart: number | null; pageEnd: number | null }>,
+  page: number | null
+) {
   if (page === null) return chunks[0];
   return chunks.reduce<(typeof chunks)[number] | null>((best, chunk) => {
     if (chunk.pageStart === null) return best;
@@ -256,6 +268,7 @@ export function filterDecorativeImages(images: ExtractedImage[]): ExtractedImage
   }
   return images.filter(image => {
     if (image.data.length < 4096) return false;
+    if ((image.pageCoverage ?? 0) >= 0.82 && !image.caption?.trim()) return false;
     const dimensions = imageDimensions(image.data, image.mimeType);
     if (dimensions) {
       const { width, height } = dimensions;
@@ -265,6 +278,18 @@ export function filterDecorativeImages(images: ExtractedImage[]): ExtractedImage
     const repeats = counts.get(sha256(image.data)) ?? 1;
     return repeats < 3 || !!image.caption?.trim();
   });
+}
+
+/** Gives vision text from the same page instead of an unrelated block at the image index. */
+export function contextForImage(blocks: DocumentBlock[], image: Pick<ExtractedImage, 'page' | 'caption'>): string {
+  const samePage = typeof image.page === 'number'
+    ? blocks.filter((block) => block.page === image.page && block.kind !== 'figure')
+    : [];
+  const candidates = samePage.length ? samePage : blocks.slice(0, 6);
+  return [image.caption, ...candidates.map((block) => block.text)]
+    .filter((value): value is string => !!value?.trim())
+    .join('\n\n')
+    .slice(0, 3000);
 }
 
 function imageDimensions(data: Buffer, mimeType: string): { width: number; height: number } | null {

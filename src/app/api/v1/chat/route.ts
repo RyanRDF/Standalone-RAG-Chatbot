@@ -3,7 +3,10 @@ import { z } from 'zod';
 import { answerChatV1 } from '@/core/chat-v1';
 import type { ChatResponseV1 } from '@/core/v1-types';
 import { authenticatePublicClient, withCors } from '@/server/public-auth';
+import { log } from '@/server/logger';
 import pool from '@/core/db';
+
+const PUBLIC_ERROR = 'The chat service is temporarily unavailable. Please try again.';
 
 const RequestSchema = z.object({
   message: z.string().trim().min(1).max(4000),
@@ -32,11 +35,12 @@ export async function POST(request: NextRequest) {
       const result = await answerChatV1({ ...parsed.data, apiClientId: access.client.id });
       return withCors(NextResponse.json(result), access.client);
     } catch (error) {
+      log('error', 'public_chat.failed', {
+        mode: 'json',
+        error: error instanceof Error ? error.message : String(error),
+      });
       return withCors(
-        NextResponse.json(
-          { error: error instanceof Error ? error.message : 'The request could not be completed.' },
-          { status: 500 }
-        ),
+        NextResponse.json({ error: PUBLIC_ERROR }, { status: 500 }),
         access.client
       );
     }
@@ -58,7 +62,11 @@ export async function POST(request: NextRequest) {
         for (const media of result.media) send('media', media);
         send('finish', result);
       } catch (error) {
-        send('error', { message: error instanceof Error ? error.message : 'The request failed.' });
+        log('error', 'public_chat.failed', {
+          mode: 'stream',
+          error: error instanceof Error ? error.message : String(error),
+        });
+        send('error', { message: PUBLIC_ERROR });
       } finally {
         controller.close();
       }

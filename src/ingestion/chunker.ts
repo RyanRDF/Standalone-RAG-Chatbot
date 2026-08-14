@@ -49,7 +49,7 @@ export function chunkDocument(blocks: DocumentBlock[]): PreparedChunk[] {
   let current: DocumentBlock[] = [];
   let tokens = 0;
 
-  function flush() {
+  function flush(preserveOverlap = true) {
     if (current.length === 0) return;
     const content = current.map((block) => block.text.trim()).filter(Boolean).join('\n\n');
     const pages = current.map((block) => block.page).filter((page): page is number => typeof page === 'number');
@@ -66,7 +66,7 @@ export function chunkDocument(blocks: DocumentBlock[]): PreparedChunk[] {
     const overlapCharacters = OVERLAP_TOKENS * 4;
     const last = current.at(-1);
     current =
-      last?.kind !== 'table' && last?.kind !== 'figure' && last && last.text.length > overlapCharacters
+      preserveOverlap && last?.kind !== 'table' && last?.kind !== 'figure' && last && last.text.length > overlapCharacters
         ? [{ ...last, text: last.text.slice(-overlapCharacters) }]
         : [];
     tokens = current.reduce((sum, block) => sum + estimateTokens(block.text), 0);
@@ -74,8 +74,14 @@ export function chunkDocument(blocks: DocumentBlock[]): PreparedChunk[] {
 
   for (const block of blocks) {
     const blockTokens = estimateTokens(block.text);
-    if (current.length && (tokens + blockTokens > TARGET_TOKENS || current.at(-1)?.heading !== block.heading)) {
-      flush();
+    const previous = current.at(-1);
+    const pageChanged =
+      typeof previous?.page === 'number' && typeof block.page === 'number' && previous.page !== block.page;
+    const headingChanged = current.length > 0 && previous?.heading !== block.heading;
+    const headingBoundary = headingChanged && !(tokens < 60 && current.every((item) => item.kind === 'heading'));
+    if (current.length && (tokens + blockTokens > TARGET_TOKENS || headingBoundary || pageChanged)) {
+      // Page and section boundaries should stay exact for citations and image association.
+      flush(!headingBoundary && !pageChanged);
     }
     if (blockTokens > TARGET_TOKENS && block.kind !== 'table' && block.kind !== 'figure') {
       const maxCharacters = TARGET_TOKENS * 4;

@@ -56,16 +56,22 @@ export default function ProvidersPage() {
     finally { setBusy(null); }
   }
 
+  const savedProviderActive = providers.some(provider => provider.is_active && provider.profiles.some(profile => profile.capability === 'answer'));
+
   return <AdminShell title="AI providers" description="Choose where the chatbot gets its answer, embedding, and vision models.">
     <ErrorNote message={error} />
     {notice && <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{notice}</div>}
 
-    <section className={`mb-6 rounded-xl border p-5 ${environment?.available ? 'border-emerald-200 bg-emerald-50' : 'border-amber-200 bg-amber-50'}`}>
+    <section className={`mb-6 rounded-xl border p-5 ${environment?.available ? 'border-emerald-200 bg-emerald-50' : savedProviderActive ? 'border-blue-200 bg-blue-50' : 'border-amber-200 bg-amber-50'}`}>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2"><span className={`h-2.5 w-2.5 rounded-full ${environment?.available ? 'bg-emerald-500' : 'bg-amber-500'}`} /><h2 className="font-semibold text-slate-900">Local development (.env)</h2></div>
+          <div className="flex items-center gap-2"><span className={`h-2.5 w-2.5 rounded-full ${environment?.available ? 'bg-emerald-500' : savedProviderActive ? 'bg-blue-500' : 'bg-amber-500'}`} /><h2 className="font-semibold text-slate-900">Local development (.env)</h2></div>
           <p className="mt-2 max-w-2xl text-sm text-slate-600">
-            {environment?.available ? <>OPENAI_API_KEY was detected. While running locally, this key is used automatically and you do not need to enter it again below.</> : <>No development key was detected. Add OPENAI_API_KEY to <code>.env.local</code>, then restart the development server.</>}
+            {environment?.available
+              ? <>OPENAI_API_KEY was detected. While running locally, this key is used automatically and you do not need to enter it again below.</>
+              : savedProviderActive
+                ? <>No development <code>.env</code> key is set. The active saved provider below is used instead; this is a valid configuration.</>
+                : <>No provider is available. Add OPENAI_API_KEY to <code>.env.local</code> and restart, or save and activate a provider below.</>}
           </p>
           {environment?.available && <p className="mt-1 text-xs text-slate-500">Answer: {environment.answerModel} · Embedding: {environment.embeddingModel}</p>}
         </div>

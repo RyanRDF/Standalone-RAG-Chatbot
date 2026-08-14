@@ -1,6 +1,7 @@
 /** @deprecated Use POST /api/v1/chat. Retained for one migration release. */
 import { NextResponse, type NextRequest } from 'next/server';
 import { answerChatV1 } from '@/core/chat-v1';
+import { log } from '@/server/logger';
 
 export async function POST(request: NextRequest) {
   const body = (await request.json().catch(() => null)) as { message?: unknown } | null;
@@ -28,8 +29,11 @@ export async function POST(request: NextRequest) {
       deprecated: true,
     });
   } catch (error) {
+    log('error', 'legacy_chat.failed', {
+      error: error instanceof Error ? error.message : String(error),
+    });
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : 'The request failed.' },
+      { error: 'The chat service is temporarily unavailable. Please try again.' },
       { status: 500 }
     );
   }

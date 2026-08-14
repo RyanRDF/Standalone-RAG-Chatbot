@@ -114,8 +114,10 @@ export async function retrieveHybrid(
               s.semantic_similarity,
               s.semantic_rank,
               l.lexical_rank,
-              (CASE WHEN s.semantic_rank IS NULL THEN 0 ELSE $6 / ($8 + s.semantic_rank) END) +
-              (CASE WHEN l.lexical_rank IS NULL THEN 0 ELSE $7 / ($8 + l.lexical_rank) END) AS score
+              (CASE WHEN s.semantic_rank IS NULL THEN 0::double precision
+                    ELSE $6::double precision / ($8::double precision + s.semantic_rank::double precision) END) +
+              (CASE WHEN l.lexical_rank IS NULL THEN 0::double precision
+                    ELSE $7::double precision / ($8::double precision + l.lexical_rank::double precision) END) AS score
          FROM semantic s
          FULL OUTER JOIN lexical l ON l.id = s.id
      )

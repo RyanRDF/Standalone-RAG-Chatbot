@@ -47,7 +47,13 @@ export async function authenticatePublicClient(
     if (rows[0] && origin && rows[0].allowed_origins.includes(origin)) {
       client = toContext(rows[0], origin);
     }
-  } else if (!origin || origin === request.nextUrl.origin) {
+  } else if (!origin || isSameOrigin({
+    origin,
+    requestOrigin: request.nextUrl.origin,
+    host: request.headers.get('host'),
+    forwardedHost: request.headers.get('x-forwarded-host'),
+    forwardedProto: request.headers.get('x-forwarded-proto'),
+  })) {
     client = {
       id: null,
       publicId: 'local-widget',
@@ -78,6 +84,57 @@ export async function authenticatePublicClient(
     void pool.query(`UPDATE api_clients SET last_used_at = NOW() WHERE id = $1`, [client.id]).catch(() => undefined);
   }
   return { client, denied: null };
+}
+
+export interface OriginCheckInput {
+  origin: string;
+  requestOrigin: string;
+  host?: string | null;
+  forwardedHost?: string | null;
+  forwardedProto?: string | null;
+}
+
+/**
+ * Next.js can see an internal container origin such as http://0.0.0.0:3000 even
+ * when the browser is on http://localhost:3000. Host/forwarded headers preserve
+ * the public origin, so include them in the same-origin comparison.
+ */
+export function isSameOrigin(input: OriginCheckInput): boolean {
+  const browserOrigin = normalizedOrigin(input.origin);
+  if (!browserOrigin) return false;
+  const candidates = new Set<string>();
+  const direct = normalizedOrigin(input.requestOrigin);
+  if (direct) candidates.add(direct);
+
+  const forwardedProto = firstHeaderValue(input.forwardedProto);
+  for (const host of [firstHeaderValue(input.forwardedHost), firstHeaderValue(input.host)]) {
+    if (!host) continue;
+    for (const protocol of [forwardedProto, new URL(browserOrigin).protocol.replace(':', '')]) {
+      if (!protocol || !/^https?$/i.test(protocol)) continue;
+      const candidate = normalizedOrigin(`${protocol.toLowerCase()}://${host}`);
+      if (candidate) candidates.add(candidate);
+    }
+  }
+
+  for (const configured of [process.env.BETTER_AUTH_URL, process.env.PUBLIC_APP_URL]) {
+    const candidate = normalizedOrigin(configured);
+    if (candidate) candidates.add(candidate);
+  }
+  return candidates.has(browserOrigin);
+}
+
+function normalizedOrigin(value: string | null | undefined): string | null {
+  if (!value || value === 'null') return null;
+  try {
+    const url = new URL(value);
+    return /^https?:$/.test(url.protocol) ? url.origin.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
+
+function firstHeaderValue(value: string | null | undefined): string | null {
+  return value?.split(',')[0]?.trim() || null;
 }
 
 export function withCors(response: NextResponse | Response, client: PublicClientContext): Response {

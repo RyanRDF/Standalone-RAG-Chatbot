@@ -2,6 +2,8 @@ services:
   postgres:
     image: pgvector/pgvector:pg17
     restart: unless-stopped
+    ports:
+    - "127.0.0.1:5433:5432"
     environment:
       POSTGRES_DB: chatbot
       POSTGRES_USER: chatbot
@@ -17,6 +19,8 @@ services:
   docling:
     image: quay.io/docling-project/docling-serve:v1.21.0
     restart: unless-stopped
+    ports:
+      - "127.0.0.1:${DOCLING_PORT:-5001}:5001"
     volumes:
       - docling_cache:/root/.cache
     healthcheck:

@@ -51,12 +51,13 @@ export default function KnowledgePage() {
     finally { setBusy(false); }
   }
 
-  async function act(source: Source, action: 'publish' | 'archive') {
+  async function act(source: Source, action: 'publish' | 'archive' | 'retry' | 'reprocess') {
     if (action === 'archive' && !confirm(`Archive “${source.title}”?`)) return;
-    const response = await fetch(action === 'publish' ? '/api/admin/sources' : `/api/admin/sources?id=${source.id}`, {
-      method: action === 'publish' ? 'PATCH' : 'DELETE',
-      headers: action === 'publish' ? { 'Content-Type': 'application/json' } : undefined,
-      body: action === 'publish' ? JSON.stringify({ id: source.id, action }) : undefined,
+    const mutation = action === 'archive' ? `/api/admin/sources?id=${source.id}` : '/api/admin/sources';
+    const response = await fetch(mutation, {
+      method: action === 'archive' ? 'DELETE' : 'PATCH',
+      headers: action === 'archive' ? undefined : { 'Content-Type': 'application/json' },
+      body: action === 'archive' ? undefined : JSON.stringify({ id: source.id, action }),
     });
     const data = await response.json();
     if (!response.ok) setError(data.error ?? `Could not ${action} source.`); else await load();
@@ -102,7 +103,8 @@ export default function KnowledgePage() {
           {source.jobError && <p className="mt-1 text-sm text-red-600">{source.jobError}</p>}
         </div><div className="flex gap-2">
           <button onClick={() => openReview(source.id)} className="rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-600">Review</button>
-          {source.status === 'ready' && <button onClick={() => act(source, 'publish')} className="rounded-lg bg-emerald-600 px-3 py-2 text-sm text-white">Publish</button>}
+          {source.status === 'failed' && <button onClick={() => act(source, 'retry')} className="rounded-lg bg-amber-500 px-3 py-2 text-sm font-medium text-white">Retry processing</button>}
+          {source.status === 'ready' && <><button onClick={() => act(source, 'reprocess')} className="rounded-lg border border-amber-300 px-3 py-2 text-sm text-amber-700">Reprocess</button><button onClick={() => act(source, 'publish')} className="rounded-lg bg-emerald-600 px-3 py-2 text-sm text-white">Publish</button></>}
           <button onClick={() => act(source, 'archive')} className="rounded-lg border border-red-200 px-3 py-2 text-sm text-red-600">Archive</button>
         </div></div>
       </article>)}
