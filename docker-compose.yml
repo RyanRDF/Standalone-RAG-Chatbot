@@ -1,0 +1,76 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: chatbot
+      POSTGRES_USER: chatbot
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-this-database-password}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chatbot -d chatbot"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  docling:
+    image: quay.io/docling-project/docling-serve:v1.21.0
+    restart: unless-stopped
+    volumes:
+      - docling_cache:/root/.cache
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5001/health')"]
+      interval: 20s
+      timeout: 10s
+      retries: 10
+
+  web:
+    build:
+      context: .
+      target: web
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://chatbot:${POSTGRES_PASSWORD:-change-this-database-password}@postgres:5432/chatbot
+      DATABASE_SSL: "false"
+      STORAGE_PATH: /data
+      DOCLING_URL: http://docling:5001
+    ports:
+      - "${PORT:-3000}:3000"
+    volumes:
+      - app_data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      docling:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:3000/api/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 10
+
+  worker:
+    build:
+      context: .
+      target: worker
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://chatbot:${POSTGRES_PASSWORD:-change-this-database-password}@postgres:5432/chatbot
+      DATABASE_SSL: "false"
+      STORAGE_PATH: /data
+      DOCLING_URL: http://docling:5001
+    volumes:
+      - app_data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      docling:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  app_data:
+  docling_cache:

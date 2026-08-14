@@ -1,0 +1,20 @@
+@import "tailwindcss";
+
+/*
+ * The widget takes its colour from --chat-accent. Override it anywhere in your
+ * own stylesheet (or pass `accentColor` to <ChatWidget />) to rebrand the bot
+ * without touching the component.
+ */
+:root {
+  --chat-accent: #2563eb;
+  --chat-accent-dark: #1d4ed8;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  @apply bg-slate-50 text-slate-800 antialiased;
+}

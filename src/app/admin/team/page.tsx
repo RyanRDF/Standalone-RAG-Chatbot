@@ -1,0 +1,18 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import AdminShell, { ErrorNote } from '@/ui/admin/AdminShell';
+type Role='owner'|'admin'|'editor'|'viewer';
+interface User { id:string; name:string; email:string; role:Role; must_change_password:boolean; created_at:string }
+export default function TeamPage(){
+ const [users,setUsers]=useState<User[]>([]);const [current,setCurrent]=useState('');const [form,setForm]=useState({name:'',email:'',role:'editor' as Role});const [password,setPassword]=useState<string|null>(null);const[error,setError]=useState<string|null>(null);
+ const load=useCallback(async()=>{const r=await fetch('/api/admin/team');const d=await r.json();if(r.ok){setUsers(d.users);setCurrent(d.currentUserId)}else setError(d.error)},[]);useEffect(()=>{void load()},[load]);
+ async function add(){const r=await fetch('/api/admin/team',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(form)});const d=await r.json();if(!r.ok)setError(typeof d.error==='string'?d.error:JSON.stringify(d.error));else{setPassword(d.temporaryPassword);setForm({...form,name:'',email:''});await load()}}
+ async function role(id:string,role:Role){const r=await fetch('/api/admin/team',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,role})});const d=await r.json();if(!r.ok)setError(d.error);else await load()}
+ async function remove(id:string){if(!confirm('Delete this team member and their sessions?'))return;const r=await fetch(`/api/admin/team?id=${id}`,{method:'DELETE'});const d=await r.json();if(!r.ok)setError(d.error);else await load()}
+ return <AdminShell title="Team and roles" description="Owner manages secrets and deletion; Admin publishes; Editor drafts; Viewer is read-only."><ErrorNote message={error}/>
+ {password&&<div className="mb-5 rounded-xl border border-amber-300 bg-amber-50 p-4"><strong>Temporary password — shown once</strong><code className="mt-2 block rounded bg-white p-3">{password}</code></div>}
+ <section className="mb-6 rounded-xl border border-slate-200 bg-white p-5"><div className="grid gap-3 md:grid-cols-3"><input value={form.name} onChange={e=>setForm({...form,name:e.target.value})} placeholder="Full name" className="rounded-lg border border-slate-200 px-3 py-2 text-sm"/><input type="email" value={form.email} onChange={e=>setForm({...form,email:e.target.value})} placeholder="Email" className="rounded-lg border border-slate-200 px-3 py-2 text-sm"/><select value={form.role} onChange={e=>setForm({...form,role:e.target.value as Role})} className="rounded-lg border border-slate-200 px-3 py-2 text-sm">{(['owner','admin','editor','viewer'] as Role[]).map(r=><option key={r}>{r}</option>)}</select></div><button onClick={add} disabled={!form.name||!form.email} className="mt-4 rounded-lg bg-slate-900 px-4 py-2 text-sm text-white disabled:opacity-40">Create with temporary password</button></section>
+ <div className="space-y-2">{users.map(u=><div key={u.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4"><div><strong>{u.name}{u.id===current?' (you)':''}</strong><p className="text-sm text-slate-500">{u.email}{u.must_change_password?' · password change required':''}</p></div><div className="flex gap-2"><select value={u.role} disabled={u.id===current} onChange={e=>role(u.id,e.target.value as Role)} className="rounded border border-slate-200 px-2 py-1 text-sm">{(['owner','admin','editor','viewer'] as Role[]).map(r=><option key={r}>{r}</option>)}</select>{u.id!==current&&<button onClick={()=>remove(u.id)} className="text-sm text-red-600">Delete</button>}</div></div>)}</div>
+ </AdminShell>
+}
