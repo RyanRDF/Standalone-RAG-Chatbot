@@ -98,11 +98,28 @@ Roles:
 
 Better Auth uses database sessions, `HttpOnly` cookies, disabled public registration, and Argon2id password hashing. Provider keys use AES-256-GCM with `APP_ENCRYPTION_KEY`; integration keys are shown once and only SHA-256 hashes are retained. Uploaded content is treated as untrusted data. Markdown/content rendering is kept non-executable, mutations require authenticated same-site sessions, sensitive routes are rate limited, and OpenAI requests use `store:false`.
 
-## Public API
+## API-first integration
 
-Create either a browser client with an exact origin allowlist or a server client with a revocable bearer key.
+The RAG service does not require consumers to use its widget. A website or application may build any user interface it wants and treat this deployment as a versioned HTTP API. The caller can be plain browser JavaScript, React, Vue, WordPress, PHP, Go, Python, a mobile application, or another backend.
 
-Endpoints:
+```text
+Consumer-owned UI/widget -> HTTPS POST /api/v1/chat -> RAG service -> versioned JSON/SSE response
+```
+
+The included React widget is a reference client used by the local landing page. It is optional, not part of the API contract, and may be copied or replaced without changing the RAG backend.
+
+One deployment still represents one bot: every authorized client uses the same published identity, configuration, and knowledge generation. Multiple websites can use that bot. Giving every customer a different bot or knowledge base requires one deployment per customer or an additional multi-tenant layer.
+
+### Client types
+
+Create clients from **Dashboard -> API clients**:
+
+- **Browser client:** for JavaScript running in a visitor's browser. It uses a public `client_...` ID in `X-Chat-Client`. Every allowed origin must match exactly, including scheme, host, and non-default port. The server validates the browser `Origin` header and returns CORS headers only for that origin.
+- **Server client:** for PHP, Go, Python, mobile backends, and other trusted servers. It uses `Authorization: Bearer chat_sk_...`. The key is displayed once, stored only as a hash, and must never be embedded in browser JavaScript, a mobile bundle, or a public repository.
+
+Create a separate client per website or integration so it can have its own rate limit and be revoked without affecting others.
+
+### Endpoints
 
 - `GET /api/v1/config`
 - `POST /api/v1/chat`
@@ -111,25 +128,189 @@ Endpoints:
 - signed image/preview/download routes under `/api/v1/assets/{id}`
 - `GET /api/health`
 
-JSON example:
+### Chat request and response
+
+The first request does not include `conversation`:
 
 ```http
-POST /api/v1/chat
+POST /api/v1/chat HTTP/1.1
+Host: bot.example.com
 Content-Type: application/json
 X-Chat-Client: client_public_id
 
 {
-  "message": "What does the second section say?",
-  "conversation": { "id": "optional", "token": "optional" },
-  "clientMessageId": "optional-idempotency-id",
+  "message": "What does the thesis discuss?",
   "locale": "en",
   "stream": false
 }
 ```
 
-Server integrations instead send `Authorization: Bearer chat_sk_...`. Set `stream: true` for SSE events: `start`, `status`, `text_delta`, `citation`, `media`, `finish`, and `error`. Clients never submit arbitrary assistant history; the server owns the conversation and returns its opaque token. Anonymous retention defaults to seven days and is configurable from zero to thirty days.
+`locale` is optional. When omitted, the server detects Indonesian or English from the message and otherwise uses the bot's default locale.
 
-For the reference React widget:
+Example JSON response:
+
+```json
+{
+  "version": "1",
+  "messageId": "0cceaf51-7429-4b71-a65a-e822dd37859e",
+  "conversation": {
+    "id": "267d10f0-5fce-4cf2-b61e-c3417c4261df",
+    "token": "opaque-conversation-token",
+    "expiresAt": "2026-08-22T12:00:00.000Z"
+  },
+  "answer": {
+    "markdown": "The published document states ... [S1]"
+  },
+  "citations": [
+    {
+      "id": "S1",
+      "title": "Published source",
+      "page": 5,
+      "previewUrl": "/api/v1/assets/..."
+    }
+  ],
+  "media": [],
+  "finishReason": "stop"
+}
+```
+
+Possible `finishReason` values are `stop`, `no_evidence`, `blocked`, `error`, and `cache`. Render `answer.markdown` as untrusted Markdown: do not enable raw HTML or executable links. Citation and media URLs are selected and signed by the server.
+
+`previewUrl` and `media[].url` may be relative paths such as `/api/v1/assets/...`. A cross-origin consumer must resolve them against the chatbot API origin, for example `new URL(assetUrl, endpoint).href`, rather than against the consumer website. Signed asset URLs expire after a short period (15 minutes by default), so do not store them as permanent document URLs.
+
+For every follow-up, send both the original conversation ID and opaque token:
+
+```json
+{
+  "message": "Who supervised it?",
+  "conversation": {
+    "id": "267d10f0-5fce-4cf2-b61e-c3417c4261df",
+    "token": "opaque-conversation-token"
+  },
+  "stream": false
+}
+```
+
+The token is normally returned when the conversation is created. Later responses may repeat the conversation metadata without repeating the token. Clients must preserve the original token instead of replacing it with `undefined`. Never submit a client-authored assistant history; the server owns, validates, limits, and expires conversation history. Anonymous retention defaults to seven days and is configurable from zero to thirty days.
+
+### Custom browser widget example
+
+This example deliberately uses no React or project-specific widget code:
+
+```html
+<form id="chat-form">
+  <input id="chat-message" autocomplete="off" />
+  <button>Send</button>
+</form>
+<div id="chat-output"></div>
+
+<script>
+  const endpoint = "https://bot.example.com/api/v1/chat";
+  const clientId = "client_public_id";
+  let conversation;
+
+  document.querySelector("#chat-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const input = document.querySelector("#chat-message");
+    const message = input.value.trim();
+    if (!message) return;
+
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Chat-Client": clientId
+      },
+      body: JSON.stringify({ message, conversation, stream: false })
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Chat request failed");
+
+    if (data.conversation) {
+      conversation = {
+        ...data.conversation,
+        token: data.conversation.token ?? conversation?.token
+      };
+    }
+    document.querySelector("#chat-output").textContent = data.answer.markdown;
+    input.value = "";
+  });
+</script>
+```
+
+Use an exact production origin such as `https://www.example.com` in the browser client's allowlist. `https://example.com`, `https://www.example.com`, and `http://localhost:3000` are different origins.
+
+### Server-to-server examples
+
+PHP with cURL:
+
+```php
+<?php
+$payload = json_encode(["message" => "What services are available?", "stream" => false]);
+$request = curl_init("https://bot.example.com/api/v1/chat");
+curl_setopt_array($request, [
+    CURLOPT_POST => true,
+    CURLOPT_RETURNTRANSFER => true,
+    CURLOPT_HTTPHEADER => [
+        "Authorization: Bearer " . getenv("CHATBOT_API_KEY"),
+        "Content-Type: application/json",
+    ],
+    CURLOPT_POSTFIELDS => $payload,
+]);
+$response = curl_exec($request);
+curl_close($request);
+echo $response;
+```
+
+Python:
+
+```python
+import os
+import requests
+
+response = requests.post(
+    "https://bot.example.com/api/v1/chat",
+    headers={"Authorization": f"Bearer {os.environ['CHATBOT_API_KEY']}"},
+    json={"message": "What services are available?", "stream": False},
+    timeout=30,
+)
+response.raise_for_status()
+print(response.json()["answer"]["markdown"])
+```
+
+Go:
+
+```go
+payload := strings.NewReader(`{"message":"What services are available?","stream":false}`)
+request, _ := http.NewRequest(http.MethodPost, "https://bot.example.com/api/v1/chat", payload)
+request.Header.Set("Authorization", "Bearer "+os.Getenv("CHATBOT_API_KEY"))
+request.Header.Set("Content-Type", "application/json")
+response, err := http.DefaultClient.Do(request)
+if err != nil {
+    log.Fatal(err)
+}
+defer response.Body.Close()
+```
+
+Production integrations should set HTTP timeouts, check non-2xx responses, limit input length, and preserve the conversation ID/token pair when they need follow-ups.
+
+### Streaming
+
+Set `stream: true` or send `Accept: text/event-stream` for Server-Sent Events. The event contract is:
+
+- `start`
+- `status`
+- `text_delta`
+- `citation`
+- `media`
+- `finish`
+- `error`
+
+The terminal `finish` event contains the complete versioned response, including conversation metadata. Consumers should treat it as authoritative.
+
+### Optional reference React widget
+
+The repository's own landing page uses:
 
 ```tsx
 <ChatWidget
@@ -138,7 +319,9 @@ For the reference React widget:
 />
 ```
 
-The compatibility `POST /api/chat` route remains for one migration release but is ephemeral and ignores client-provided history.
+This component demonstrates token preservation, citations, signed media, reset, and browser-client authentication. It is not required by the server and is not currently published as a standalone npm package or universal script.
+
+The compatibility `POST /api/chat` route remains for one migration release but is ephemeral and ignores client-provided history. New integrations should use `/api/v1/chat` only.
 
 ## Migrating the old project
 
