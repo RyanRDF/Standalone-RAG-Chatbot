@@ -36,6 +36,7 @@ const INDONESIAN_MARKERS = new Set([
   'jam', 'hari', 'minggu', 'bulan', 'tahun', 'pagi', 'siang', 'sore', 'malam',
   'buka', 'tutup', 'biaya', 'harga', 'alamat', 'lokasi', 'nomor', 'telepon',
   'hubungi', 'daftar', 'pendaftaran', 'layanan', 'terima', 'kasih', 'selamat',
+  'halo', 'hai',
 ]);
 
 const ENGLISH_MARKERS = new Set([

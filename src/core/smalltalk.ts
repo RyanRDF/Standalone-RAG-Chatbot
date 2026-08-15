@@ -16,6 +16,7 @@ export type SmallTalkIntent =
   | 'gratitude'
   | 'farewell'
   | 'identity'
+  | 'capabilities'
   | 'affirmation'
   | 'chitchat';
 
@@ -62,7 +63,16 @@ const PATTERNS: Array<{
     intent: 'identity',
     confidence: 'medium',
     patterns: [
-      /\b(siapa\s+(kamu|nama\s*mu)|kamu\s+siapa|nama\s+kamu|who\s+are\s+you|what('s|\s+is)\s+your\s+name)\b/i,
+      /\b(siapa\s+(kamu|nama\s*mu)|kamu\s+siapa|nama\s+kamu|who\s+are\s+you|what\s+are\s+you|what('s|\s+is)\s+your\s+name|are\s+you\s+(a\s+)?(bot|chatbot|assistant))\b/i,
+      /\b(apakah\s+kamu\s+(bot|chatbot|asisten)|kamu\s+(bot|chatbot|asisten)\s+apa)\b/i,
+    ],
+  },
+  {
+    intent: 'capabilities',
+    confidence: 'medium',
+    patterns: [
+      /\b(what\s+can\s+you\s+(help\s+with|do)|how\s+can\s+you\s+help|what\s+are\s+your\s+capabilities)\b/i,
+      /\b(kamu\s+bisa\s+apa|bisa\s+bantu\s+apa|apa\s+yang\s+bisa\s+kamu\s+bantu|kemampuan\s*(mu|kamu)\s+apa|fungsi\s+kamu\s+apa|tugas\s+kamu\s+apa)\b/i,
     ],
   },
   {

@@ -108,6 +108,7 @@ export function checkGuardrails(message: string): GuardrailBlock | null {
 /** Build the refusal sent to the visitor, in their language. */
 function refusalText(reason: GuardrailReason, language: DetectedLanguage): string {
   const { name, organization } = CONFIG.bot;
+  const organizationSentence = /[.!?]$/.test(organization) ? organization : `${organization}.`;
 
   if (reason === 'too-long') {
     return byLanguage(language, {
@@ -118,8 +119,8 @@ function refusalText(reason: GuardrailReason, language: DetectedLanguage): strin
 
   const topic = TOPIC_LABELS[reason];
   return byLanguage(language, {
-    id: `Mohon maaf, saya ${name} dan tidak dapat membantu dengan ${topic.id}. Saya hanya dapat membantu dengan informasi seputar ${organization}. Ada yang bisa saya bantu?`,
-    en: `Sorry, I'm ${name} and I can't help with ${topic.en}. I can only help with information about ${organization}. Is there something else I can help you with?`,
+    id: `Mohon maaf, saya ${name} dan tidak dapat membantu dengan ${topic.id}. Saya hanya dapat membantu dengan informasi seputar ${organizationSentence} Ada yang bisa saya bantu?`,
+    en: `Sorry, I'm ${name} and I can't help with ${topic.en}. I can only help with information about ${organizationSentence} Is there something else I can help you with?`,
   });
 }
 

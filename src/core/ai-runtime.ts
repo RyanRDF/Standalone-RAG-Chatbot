@@ -5,10 +5,10 @@ import pool from '@/core/db';
 import { resolveEmbeddingModel, resolveLanguageModel, resolveModerationProvider } from '@/core/provider-registry';
 
 const AnswerOutputSchema = z.object({
-  answerMarkdown: z.string().min(1).max(12000),
-  citationIds: z.array(z.string().regex(/^S\d+$/)).max(20),
+  answerMarkdown: z.string().min(1).max(12000).describe('An answer containing only claims directly supported by the cited source evidence.'),
+  citationIds: z.array(z.string().regex(/^S\d+$/)).max(20).describe('Only evidence IDs that directly support claims in the answer.'),
   detectedLocale: z.string().min(2).max(12),
-  answerable: z.boolean(),
+  answerable: z.boolean().describe('True only when the evidence explicitly contains enough detail to answer the question without inference.'),
 });
 
 const RewriteOutputSchema = z.object({

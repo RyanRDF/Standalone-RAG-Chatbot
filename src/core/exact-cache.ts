@@ -11,6 +11,7 @@ export function exactCacheKey(input: {
   configurationVersion: number;
   generationId: string;
   answerProfileKey: string;
+  pipelineVersion: string;
 }): string {
   return sha256(
     JSON.stringify([
@@ -19,6 +20,7 @@ export function exactCacheKey(input: {
       input.configurationVersion,
       input.generationId,
       input.answerProfileKey,
+      input.pipelineVersion,
     ])
   );
 }

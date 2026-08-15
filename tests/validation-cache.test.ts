@@ -13,8 +13,9 @@ describe('file validation', () => {
 describe('exact cache', () => {
   it('normalizes only exact text representation and versions every dependency', () => {
     expect(normalizedExactQuestion('  HELLO   world ')).toBe('hello world');
-    const base = { question:'hello world', locale:'en', configurationVersion:1, generationId:'g1', answerProfileKey:'p1' };
+    const base = { question:'hello world', locale:'en', configurationVersion:1, generationId:'g1', answerProfileKey:'p1', pipelineVersion:'v1' };
     expect(exactCacheKey(base)).toBe(exactCacheKey({ ...base, question:' HELLO  world ' }));
     expect(exactCacheKey(base)).not.toBe(exactCacheKey({ ...base, generationId:'g2' }));
+    expect(exactCacheKey(base)).not.toBe(exactCacheKey({ ...base, pipelineVersion:'v2' }));
   });
 });

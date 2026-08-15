@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { mergeChatConversation, type ChatConversation } from '@/ui/chat-conversation';
 
 export interface ChatWidgetProps {
   botName?: string; welcomeMessage?: string; suggestions?: string[]; placeholder?: string;
@@ -9,15 +10,14 @@ export interface ChatWidgetProps {
 interface Citation { id:string; title:string; page?:number; previewUrl?:string }
 interface Media { id:string; type:'image'|'document'|'link'; url:string; title:string; alt?:string; downloadable:boolean }
 interface Message { role:'user'|'assistant'; content:string; citations?:Citation[]; media?:Media[] }
-interface Conversation { id:string; token?:string; expiresAt:string }
 
 export default function ChatWidget({ botName='Assistant', welcomeMessage='Hi! How can I help you today?', suggestions=[], placeholder='Type your question...', accentColor, logoUrl, endpoint='/api/v1/chat', clientId }:ChatWidgetProps){
-  const [open,setOpen]=useState(false); const [messages,setMessages]=useState<Message[]>([{role:'assistant',content:welcomeMessage}]); const [input,setInput]=useState(''); const [sending,setSending]=useState(false); const [conversation,setConversation]=useState<Conversation>(); const bottomRef=useRef<HTMLDivElement>(null);
+  const [open,setOpen]=useState(false); const [messages,setMessages]=useState<Message[]>([{role:'assistant',content:welcomeMessage}]); const [input,setInput]=useState(''); const [sending,setSending]=useState(false); const [conversation,setConversation]=useState<ChatConversation>(); const bottomRef=useRef<HTMLDivElement>(null);
   const accent=accentColor?({'--chat-accent':accentColor} as React.CSSProperties):undefined;
   useEffect(()=>{bottomRef.current?.scrollIntoView({behavior:'smooth'})},[messages,sending]);
 
   async function send(question:string){const trimmed=question.trim();if(!trimmed||sending)return;setInput('');setMessages(v=>[...v,{role:'user',content:trimmed}]);setSending(true);
-    try{const browserLocale=navigator.language.split('-')[0];const locale=browserLocale==='id'||browserLocale==='en'?browserLocale:undefined;const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json',...(clientId?{'X-Chat-Client':clientId}:{})},body:JSON.stringify({message:trimmed,conversation,locale,stream:false})});const data=await response.json();if(response.ok&&data.conversation)setConversation(data.conversation);setMessages(v=>[...v,{role:'assistant',content:response.ok&&data.answer?.markdown?data.answer.markdown:(data.error??FALLBACK_ERROR),citations:response.ok?data.citations:undefined,media:response.ok?data.media:undefined}]);}catch{setMessages(v=>[...v,{role:'assistant',content:FALLBACK_ERROR}])}finally{setSending(false)}}
+    try{const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json',...(clientId?{'X-Chat-Client':clientId}:{})},body:JSON.stringify({message:trimmed,conversation,stream:false})});const data=await response.json();if(response.ok&&data.conversation)setConversation(current=>mergeChatConversation(current,data.conversation));setMessages(v=>[...v,{role:'assistant',content:response.ok&&data.answer?.markdown?data.answer.markdown:(data.error??FALLBACK_ERROR),citations:response.ok?data.citations:undefined,media:response.ok?data.media:undefined}]);}catch{setMessages(v=>[...v,{role:'assistant',content:FALLBACK_ERROR}])}finally{setSending(false)}}
   function reset(){if(conversation){const base=endpoint.replace(/\/chat\/?$/,'');void fetch(`${base}/conversations/${conversation.id}`,{method:'DELETE',headers:{...(conversation.token?{'X-Conversation-Token':conversation.token}:{}),...(clientId?{'X-Chat-Client':clientId}:{})}})}setConversation(undefined);setMessages([{role:'assistant',content:welcomeMessage}])}
   const fresh=messages.length===1;
   return <div style={accent}>

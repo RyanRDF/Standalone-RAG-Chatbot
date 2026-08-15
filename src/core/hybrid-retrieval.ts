@@ -62,7 +62,7 @@ export async function retrieveHybrid(
   config: BotConfiguration,
   requestId?: string
 ): Promise<HybridRetrievalResult> {
-  const embedded = await embedText(question, requestId);
+  const embedded = await embedText(expandRetrievalQuestion(question), requestId);
   const vectorLiteral = `[${embedded.embedding.join(',')}]`;
   const dimension = Math.trunc(embedded.dimensions);
   if (dimension < 1 || dimension > 100_000) throw new Error('Invalid embedding dimensions');
@@ -72,6 +72,7 @@ export async function retrieveHybrid(
       : `(ce.embedding <=> $1::vector)`;
 
   const { semanticWeight, keywordWeight, rrfK, candidateLimit } = config.retrieval;
+  const lexicalQuery = buildLexicalQuery(question);
   const { rows } = await pool.query<CandidateRow>(
     `WITH semantic AS (
        SELECT ranked.id, ranked.semantic_similarity,
@@ -135,7 +136,7 @@ export async function retrieveHybrid(
       embedded.profileKey,
       dimension,
       candidateLimit,
-      question,
+      lexicalQuery,
       semanticWeight,
       keywordWeight,
       rrfK,
@@ -144,10 +145,15 @@ export async function retrieveHybrid(
     ]
   );
 
+  const rankedRows = isThesisSummaryQuestion(question.normalize('NFKC').toLocaleLowerCase())
+    ? [...rows].sort((left, right) =>
+        summaryHeadingPriority(right.heading) - summaryHeadingPriority(left.heading) || Number(right.score) - Number(left.score)
+      )
+    : rows;
   const diversified: CandidateRow[] = [];
   const sourceCounts = new Map<string, number>();
   let tokenBudget = 0;
-  for (const row of rows) {
+  for (const row of rankedRows) {
     const count = sourceCounts.get(row.source_id) ?? 0;
     if (count >= config.retrieval.maxChunksPerSource) continue;
     const tokens = Math.ceil(row.content.length / 4);
@@ -187,6 +193,42 @@ export async function retrieveHybrid(
     topSemanticSimilarity: Math.max(0, ...rows.map((row) => Number(row.semantic_similarity ?? 0))),
     generationId: generation.rows[0]?.id ?? 'none',
   };
+}
+
+const LEXICAL_STOP_WORDS = new Set([
+  'a', 'an', 'and', 'are', 'can', 'do', 'does', 'for', 'how', 'is', 'of', 'the', 'to', 'what', 'with', 'you', 'your',
+  'ada', 'apa', 'apakah', 'bagaimana', 'beri', 'berikan', 'dan', 'dari', 'di', 'itu', 'ke', 'saja', 'saya', 'tentang', 'tolong', 'untuk', 'yang',
+]);
+
+/** Build an OR query so natural filler words do not eliminate otherwise strong keyword matches. */
+export function buildLexicalQuery(question: string): string {
+  const normalized = question.normalize('NFKC').toLocaleLowerCase();
+  const tokens = normalized
+    .match(/[\p{L}\p{N}]+/gu) ?? [];
+  const meaningful = [...new Set(tokens.filter((token) => token.length > 1 && !LEXICAL_STOP_WORDS.has(token)))];
+  const asksForSummary = isThesisSummaryQuestion(normalized);
+  if (asksForSummary) meaningful.push('abstrak', 'abstract', 'tujuan', 'hasil');
+  const limited = [...new Set(meaningful)].slice(0, 16);
+  return limited.length ? limited.join(' OR ') : question;
+}
+
+/** Give semantic retrieval the concepts a short colloquial thesis-summary question leaves implicit. */
+export function expandRetrievalQuestion(question: string): string {
+  return isThesisSummaryQuestion(question.normalize('NFKC').toLocaleLowerCase())
+    ? `${question} ABSTRAK ABSTRACT tujuan metode hasil kesimpulan`
+    : question;
+}
+
+function isThesisSummaryQuestion(normalized: string): boolean {
+  return !/\b(daftar\s+isi|table\s+of\s+contents)\b/i.test(normalized) &&
+    (/\b(isi|ringkasan|rangkuman|summary)\b.*\b(skripsi|tesis|thesis)\b/i.test(normalized) ||
+      /\b(skripsi|tesis|thesis)\b.*\b(isi|ringkasan|rangkuman|summary)\b/i.test(normalized));
+}
+
+export function summaryHeadingPriority(heading: string | null): number {
+  if (!heading) return 0;
+  if (/^\s*(abstrak|abstract)\s*$/i.test(heading)) return 2;
+  return /\b(tujuan|metode|method|hasil|result|kesimpulan|conclusion)\b/i.test(heading) ? 1 : 0;
 }
 
 async function expandAdjacentContent(rows: CandidateRow[], budget: number): Promise<CandidateRow[]> {
